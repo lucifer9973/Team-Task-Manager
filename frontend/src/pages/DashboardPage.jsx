@@ -22,7 +22,52 @@ export function DashboardPage() {
   const [taskForm, setTaskForm] = useState(emptyTaskForm);
   const [busy, setBusy] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  
+  // FEATURE 1: Local members state for "Add Member" button
+  const [members, setMembers] = useState([]);
+  const [memberEmail, setMemberEmail] = useState('');
+  
+  // FEATURE 2: Activity logging system
+  const [logs, setLogs] = useState([]);
+  
   const isAdmin = user?.role === 'admin';
+
+  // Helper function to add activity log entries
+  function addLog(message) {
+    const newLog = {
+      message,
+      timestamp: new Date().toLocaleString()
+    };
+    setLogs(prev => [newLog, ...prev]);
+  }
+
+  // FEATURE 1: Handle adding members locally
+  function handleAddMemberLocal() {
+    if (!memberEmail.trim()) {
+      setError('Please enter a member email');
+      return;
+    }
+
+    // Check for duplicate
+    if (members.some(m => m.email === memberEmail)) {
+      setError('This member is already added');
+      return;
+    }
+
+    // Add member to local state
+    const newMember = {
+      email: memberEmail,
+      role: 'Member'
+    };
+    setMembers(prev => [...prev, newMember]);
+    
+    // Clear input and error
+    setMemberEmail('');
+    setError('');
+    
+    // Log the action
+    addLog(`Member added: ${memberEmail}`);
+  }
 
   async function loadData() {
     setLoading(true);
@@ -66,6 +111,10 @@ export function DashboardPage() {
     try {
       await api.projects.create({ name: projectName });
       setProjectName('');
+      
+      // Log the action
+      addLog(`Project created: "${projectName}"`);
+      
       setRefreshKey((value) => value + 1);
     } catch (err) {
       setError(err.message || 'Failed to create project');
@@ -112,6 +161,10 @@ export function DashboardPage() {
         assigned_to: taskForm.assigned_to ? Number(taskForm.assigned_to) : undefined,
         due_date: taskForm.due_date || null
       });
+      
+      // Log the action
+      addLog(`Task created: "${taskForm.title}"`);
+      
       setTaskForm(emptyTaskForm);
       setRefreshKey((value) => value + 1);
     } catch (err) {
@@ -123,11 +176,52 @@ export function DashboardPage() {
 
   async function handleStatusChange(taskId, status) {
     try {
+      // Find task for logging
+      const task = tasks.find(t => t.id === taskId);
+      
       await api.tasks.updateStatus(taskId, { status });
+      
+      // Log the action
+      if (task) {
+        addLog(`Task "${task.title}" marked as ${status}`);
+      }
+      
       setRefreshKey((value) => value + 1);
     } catch (err) {
       setError(err.message || 'Failed to update task');
     }
+  }
+
+  // Date validation helper
+  function getMinDate() {
+    // Min date: today
+    const today = new Date();
+    return today.toISOString().split('T')[0];
+  }
+
+  function getMaxDate() {
+    // Max date: 10 years from today
+    const maxDate = new Date();
+    maxDate.setFullYear(maxDate.getFullYear() + 10);
+    return maxDate.toISOString().split('T')[0];
+  }
+
+  function validateDate(dateString) {
+    if (!dateString) return true; // Allow empty date
+    
+    // Check format YYYY-MM-DD
+    const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+    if (!dateRegex.test(dateString)) return false;
+    
+    // Parse and validate
+    const date = new Date(dateString);
+    if (isNaN(date.getTime())) return false;
+    
+    // Validate year is 4 digits and reasonable (1900-2099)
+    const year = parseInt(dateString.split('-')[0]);
+    if (year < 1900 || year > 2099) return false;
+    
+    return true;
   }
 
   if (loading) {
@@ -201,6 +295,48 @@ export function DashboardPage() {
             <div className="bar-track"><div className="bar-fill bar-fill-danger" style={{ width: `${summary.totalTasks ? (summary.overdueTasks / summary.totalTasks) * 100 : 0}%` }} /></div>
             <strong>{summary.overdueTasks}</strong>
           </div>
+        </section>
+
+        {/* FEATURE 1: Team Member Management (Local State) */}
+        <section className="panel section-card">
+          <div className="section-head">
+            <h3>Team</h3>
+            <span>Add members to your local workspace</span>
+          </div>
+          
+          <div className="inline-form">
+            <input
+              placeholder="Enter member email"
+              value={memberEmail}
+              onChange={(event) => setMemberEmail(event.target.value)}
+              onKeyPress={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  handleAddMemberLocal();
+                }
+              }}
+            />
+            <button 
+              className="button button-secondary" 
+              onClick={handleAddMemberLocal}
+              type="button"
+              disabled={busy}
+            >
+              +
+            </button>
+          </div>
+
+          {members.length > 0 ? (
+            <div className="chip-row" style={{ marginTop: '1rem' }}>
+              {members.map((member, index) => (
+                <span key={index} className="chip">
+                  {member.email}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="muted-text">No team members added yet</p>
+          )}
         </section>
 
         <section className="grid-two">
@@ -282,7 +418,19 @@ export function DashboardPage() {
                 </label>
                 <label>
                   <span>Due date</span>
-                  <input type="date" value={taskForm.due_date} onChange={(event) => setTaskForm((current) => ({ ...current, due_date: event.target.value }))} />
+                  <input 
+                    type="date" 
+                    value={taskForm.due_date} 
+                    onChange={(event) => {
+                      const newDate = event.target.value;
+                      // Only update if date is valid
+                      if (validateDate(newDate)) {
+                        setTaskForm((current) => ({ ...current, due_date: newDate }));
+                      }
+                    }}
+                    min={getMinDate()}
+                    max={getMaxDate()}
+                  />
                 </label>
                 <button className="button button-primary" type="submit" disabled={busy}>Create task</button>
               </form>
@@ -311,6 +459,27 @@ export function DashboardPage() {
               ))}
             </div>
           </div>
+        </section>
+
+        {/* FEATURE 3: Activity Logs Display */}
+        <section className="panel section-card">
+          <div className="section-head">
+            <h3>Activity Logs</h3>
+            <span>Recent actions in your workspace</span>
+          </div>
+
+          {logs.length > 0 ? (
+            <div className="activity-logs">
+              {logs.map((log, index) => (
+                <div key={index} className="log-entry">
+                  <p>{log.message}</p>
+                  <span className="log-timestamp">{log.timestamp}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="muted-text">No activity yet</p>
+          )}
         </section>
       </main>
     </div>
