@@ -12,7 +12,11 @@ function authenticate(req, res, next) {
 
   try {
     const env = loadEnv();
-    req.user = jwt.verify(token, env.JWT_SECRET);
+    // Verify token and normalize subject to `id` for downstream code
+    const payload = jwt.verify(token, env.JWT_SECRET);
+    // tokens use `sub` for user id (string); map to numeric `id` for services
+    if (payload && payload.sub) payload.id = Number(payload.sub);
+    req.user = payload;
     next();
   } catch (error) {
     next(new ApiError(401, 'UNAUTHORIZED', 'Invalid or expired access token'));
